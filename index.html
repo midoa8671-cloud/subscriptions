@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>متابعة الاشتراكات</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#1d4ed8">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#14233b;--mute:#5d6b80;--line:#ccd5e0;--main:#1d4ed8;--ok:#14804a;--warn:#a86200;--bad:#c02a2a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0e1624;--card:#172235;--ink:#e8eef7;--mute:#9dabc0;--line:#2c3b54;--main:#6d97ff;--ok:#4cc98a;--warn:#f0ab45;--bad:#ff7b7b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0e1624;--card:#172235;--ink:#e8eef7;--mute:#9dabc0;--line:#2c3b54;--main:#6d97ff;--ok:#4cc98a;--warn:#f0ab45;--bad:#ff7b7b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Cairo,system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+h2{font-size:1.2rem;margin:20px 0 0}
+h1{font-size:1.5rem;font-weight:800;margin:0 0 8px}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+input,select{width:100%}
+button{cursor:pointer}
+.p{background:var(--main);border-color:var(--main);color:var(--card);font-weight:600}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+label{font-size:.85rem;color:var(--mute)}
+.card{background:var(--card);border-radius:12px;padding:12px;margin:10px 0;border-inline-start:6px solid var(--c)}
+.top{display:flex;justify-content:space-between;gap:8px}
+.st{color:var(--c);font-weight:600}
+.dots{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+.dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--c)}
+.dots i.u{background:var(--c)}
+.acts{display:flex;flex-wrap:wrap;gap:6px}
+#alerts{border:2px solid var(--warn);border-radius:12px;padding:8px 12px;margin:10px 0}
+small{color:var(--mute)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>متابعة الاشتراكات</h1>
+<small id="note">جاري التحميل…</small>
+<form id="login" hidden><label>الإيميل<input type="email" name="email" required></label><label>كلمة السر<input type="password" name="pass" required></label><button class="p">دخول</button></form>
+<div id="alerts" hidden></div>
+<button class="p" id="add" disabled>إضافة مشترك</button>
+<form id="f" hidden>
+<label>اسم المشترك<input name="name" required></label>
+<label>نوع الاشتراك<input name="type" required list="types"><datalist id="types"><option>شهري 8 حصص<option>شهري 12 حصة<option>برايفت</datalist></label>
+<label>تاريخ البداية<input type="date" name="start" required></label>
+<label>تاريخ النهاية<input type="date" name="end" required></label>
+<label>عدد الحصص<input type="number" name="total" min="1" value="12" required></label>
+<label>حصص دخلها<input type="number" name="used" min="0" value="0" required></label>
+<label>أيام السماح<input type="number" name="grace" min="0" value="7" required></label>
+<span></span>
+<label>فريز من<input type="date" name="fzFrom"></label>
+<label>فريز إلى<input type="date" name="fzTo"></label>
+<button class="p">حفظ المشترك</button><button type="button" id="cancel">إلغاء</button>
+</form>
+<input id="q" placeholder="ابحث بالاسم">
+<div id="list"></div>
+<h2>الفرق</h2>
+<form id="tf"><label>اسم الفريق<input name="name" required></label><label>يوم الحضور<input type="date" name="date" required></label><button class="p" id="tadd" disabled>سجل الفريق</button></form>
+<div id="teams"></div>
+<h2>حساب الأيام</h2>
+<form onsubmit="return false"><label>من<input type="date" id="from"></label><label>إلى<input type="date" id="to"></label></form>
+<div id="report"></div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<script>
+const $=s=>document.querySelector(s),f=$('#f'),KEY='subs';
+let M={},db=null,editing=null,armed='';
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=()=>iso(new Date());
+const date=s=>new Date(s+'T12:00');
+const addDays=(s,n)=>{const d=date(s);d.setDate(d.getDate()+n);return iso(d)};
+const addMonth=s=>{const d=date(s),n=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+1);d.setDate(Math.min(n,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return iso(d)};
+const diff=(a,b)=>Math.round((date(a)-date(b))/864e5);
+const frozen=m=>m.fzFrom&&m.fzTo&&m.fzTo>=m.fzFrom?diff(m.fzTo,m.fzFrom)+1:0;
+const endOf=m=>addDays(m.end,frozen(m));
+function status(m){
+ const t=today(),left=m.total-m.used,end=endOf(m),g=addDays(end,m.grace),d=diff(end,t);
+ if(left<=0)return{r:0,c:'bad',s:'الحصص خلصت، محتاج تجديد'};
+ if(t>g)return{r:0,c:'bad',s:'الاشتراك انتهى، محتاج تجديد',no:1};
+ if(frozen(m)&&t>=m.fzFrom&&t<=m.fzTo)return{r:3,c:'main',s:`فريز لحد ${m.fzTo}`,no:1};
+ if(t>end)return{r:1,c:'warn',s:`فترة سماح: ${left} حصة لحد ${g}`};
+ if(d<=3||left<=2)return{r:2,c:'warn',s:`قرب يخلص: باقي ${left} حصة و${d} يوم`};
+ if(t<m.start)return{r:3,c:'main',s:'لسه ما بدأش',no:1};
+ return{r:3,c:'ok',s:`ساري: باقي ${left} حصة و${d} يوم`};
+}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function render(){
+ const all=Object.entries(M).filter(([,m])=>m.kind!=='team').map(([id,m])=>({id,m,x:status(m)})).sort((a,b)=>a.x.r-b.x.r);
+ const due=all.filter(a=>a.x.r<3),al=$('#alerts');
+ al.hidden=!due.length;al.replaceChildren(el('b',`تنبيهات التجديد (${due.length})`),...due.map(a=>el('div',a.m.name+': '+a.x.s)));
+ const list=$('#list');list.replaceChildren();
+ if(!all.length)list.append(el('p','مفيش مشتركين لسه. دوس «إضافة مشترك».'));
+ for(const{id,m,x}of all){
+  if(!m.name.includes($('#q').value.trim()))continue;
+  const log=m.log||[];
+  const c=el('div',null,'card');c.style.setProperty('--c',`var(--${x.c})`);
+  const top=el('div',null,'top');top.append(el('b',m.name),el('span',m.type));
+  const dots=el('div',null,'dots');
+  for(let i=0;i<Math.min(m.total,60);i++)dots.append(el('i',null,i<m.used?'u':''));
+  const acts=el('div',null,'acts');
+  const btn=(t,fn,cls,off)=>{const b=el('button',t,cls);b.disabled=off;b.onclick=fn;acts.append(b)};
+  const twice=(k,label,fn)=>btn(armed===k+id?'أكد '+label:label,()=>{if(armed===k+id){armed='';fn()}else{armed=k+id;render()}});
+  btn('سجل حضور',()=>save(id,{...m,used:m.used+1,log:[...log,today()]}),'p',x.no||m.used>=m.total);
+  btn('تراجع حصة',()=>save(id,{...m,used:m.used-1,log:log.slice(0,-1)}),'',m.used<=0);
+  twice('r','تجديد',()=>save(id,{...m,start:today(),end:addMonth(today()),used:0,log:[],fzFrom:'',fzTo:''}));
+  btn('تعديل',()=>open(id));
+  twice('d','حذف',()=>save(id,null));
+  c.append(top,el('div',x.s,'st'),el('b',`دخل: ${m.used} | فاضل: ${Math.max(m.total-m.used,0)} من ${m.total}`),el('br'),el('small',`من ${m.start} إلى ${endOf(m)}${frozen(m)?` (فريز ${frozen(m)} يوم)`:''}`),dots,acts);
+  if(log.length){const h=el('details');h.append(el('summary',`تواريخ الحضور (${log.length})`),...log.map(x=>el('div',x)));c.append(h)}
+  list.append(c);
+ }
+ teams();report();
+}
+const visits=()=>Object.entries(M).filter(([,m])=>m.kind==='team').sort((a,b)=>b[1].date.localeCompare(a[1].date));
+function teams(){
+ $('#teams').replaceChildren(...visits().slice(0,30).map(([id,v])=>{
+  const row=el('div',null,'top card'),b=el('button',armed==='t'+id?'أكد حذف':'حذف');
+  b.onclick=()=>{if(armed==='t'+id){armed='';save(id,null)}else{armed='t'+id;render()}};
+  row.append(el('span',`${v.name}، ${v.date}`),b);return row}));
+}
+function report(){
+ const a=$('#from').value,b=$('#to').value,out=$('#report');
+ if(!a||!b||b<a){out.textContent='اختار تاريخ البداية والنهاية.';return}
+ const inside=d=>d>=a&&d<=b,rows=[el('b',`عدد الأيام: ${diff(b,a)+1}`)];
+ for(const m of Object.values(M))if(m.kind!=='team'){const n=(m.log||[]).filter(inside).length;if(n)rows.push(el('div',`${m.name}: ${n} جلسة`))}
+ const T={};for(const[,v]of visits())if(inside(v.date))(T[v.name]??=new Set).add(v.date);
+ for(const k in T)rows.push(el('div',`فريق ${k}: ${T[k].size} يوم`));
+ out.replaceChildren(...rows);
+}
+async function save(id,m){
+ const old=M[id];
+ if(m)M[id]=m;else delete M[id];
+ render();
+ try{
+  if(db){const r=db.doc('members/'+id);await(m?r.set(m):r.delete())}
+  else localStorage.setItem(KEY,JSON.stringify(M));
+ }catch(e){
+  if(old)M[id]=old;else delete M[id];render();
+  $('#note').textContent='التغيير ما اتحفظش، جرب تاني.';
+ }
+}
+function open(id){
+ editing=id;f.reset();f.hidden=false;
+ if(id)for(const k of['name','type','start','end','total','used','grace','fzFrom','fzTo'])f[k].value=M[id][k]??'';
+ else{f.start.value=today();f.end.value=addMonth(today())}
+ f.scrollIntoView();
+}
+f.start.onchange=()=>{if(f.start.value)f.end.value=addMonth(f.start.value)};
+f.onsubmit=e=>{
+ e.preventDefault();
+ const v=Object.fromEntries(new FormData(f));
+ for(const k of['total','used','grace'])v[k]=+v[k];
+ f.hidden=true;
+ save(editing||'m'+Date.now(),{...(M[editing]||{}),...v});
+};
+$('#add').onclick=()=>open(null);
+$('#cancel').onclick=()=>f.hidden=true;
+$('#q').oninput=render;
+$('#from').onchange=$('#to').onchange=report;
+$('#from').value=today().slice(0,8)+'01';$('#to').value=today();
+const tf=$('#tf');tf.date.value=today();
+tf.onsubmit=e=>{e.preventDefault();save('t'+Date.now(),{kind:'team',...Object.fromEntries(new FormData(tf))});tf.elements.name.value=''};
+function ready(text){$('#note').textContent=text;$('#add').disabled=false;$('#tadd').disabled=false;render()}
+if(window.FIREBASE_CONFIG?.apiKey){
+ firebase.initializeApp(FIREBASE_CONFIG);
+ const auth=firebase.auth(),lf=$('#login');
+ let stop=null;
+ lf.onsubmit=e=>{e.preventDefault();auth.signInWithEmailAndPassword(lf.email.value,lf.pass.value).catch(()=>$('#note').textContent='الإيميل أو كلمة السر غلط.')};
+ auth.onAuthStateChanged(u=>{
+  lf.hidden=!!u;if(stop)stop();
+  if(!u){$('#note').textContent='سجل دخول.';return}
+  db=firebase.firestore();
+  stop=db.collection('members').onSnapshot(q=>{M={};q.docs.forEach(d=>M[d.id]=d.data());ready('البيانات مشتركة بينكم.')},()=>$('#note').textContent='الإيميل ده مش مسموح له.');
+ });
+}else{
+ try{M=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+ ready('البيانات على الجهاز ده بس (لسه Firebase متظبطش).');
+}
+setInterval(render,36e5);
+</script>
+</body>
+</html>
